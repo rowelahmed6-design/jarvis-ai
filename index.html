@@ -1,0 +1,71 @@
+<!doctype html><html lang="en-GB"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><title>JARVIS</title>
+<style>
+:root{color-scheme:dark;--bg:#030a18;--panel:#08162e;--line:#163b6b;--glow:#38c6ff;--text:#d9efff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 -apple-system,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+main{max-width:1000px;margin:auto;padding:16px;display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+section{background:var(--panel);border-top:2px solid var(--line);border-radius:4px;padding:14px;min-width:0}
+.wide{grid-column:1/-1;text-align:center}h2{font-size:17px;font-weight:600;margin:0 0 8px}
+button,input{font:inherit;color:var(--text);background:#0b2245;border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+input{width:100%;margin:8px 0}
+#orb{width:190px;height:190px;border-radius:50%;border:0;margin:14px;position:relative;background:radial-gradient(circle,#fff 0 8%,var(--glow) 16%,#062a55 38%,transparent 62%);box-shadow:0 0 45px #38c6ff55}
+#orb:before,#orb:after{content:"";position:absolute;inset:8px;border-radius:50%;border:3px dashed var(--glow);animation:spin 18s linear infinite}
+#orb:after{inset:28px;border:2px solid transparent;border-top-color:var(--glow);border-bottom-color:var(--glow);animation:spin 5s linear infinite reverse}
+#orb.busy:before,#orb.busy:after{animation-duration:1.2s}@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){#orb:before,#orb:after{animation:none}}
+li{margin:8px 0;overflow-wrap:anywhere}ul{padding-left:18px;margin:0}li button{font-size:13px;padding:4px 8px;margin-left:6px}
+[hidden]{display:none!important}
+</style></head><body>
+<main id="login"><section class="wide"><h2>JARVIS</h2><input id="pw" type="password" placeholder="Password" autocomplete="current-password"><button id="go">Sign in</button></section></main>
+<main id="app" hidden>
+<section class="wide"><button id="orb" aria-label="Speak to JARVIS"></button><p id="say" aria-live="polite">Tap the core and speak, Sir.</p>
+<input id="cmd" placeholder="Or type a command"><button id="send">Send</button> <button id="brief">Daily briefing</button></section>
+<section><h2>Awaiting your approval</h2><ul id="approval"></ul></section>
+<section><h2>Tasks and reminders</h2><ul id="task"></ul></section>
+<section><h2>Memory</h2><ul id="memory"></ul></section>
+<section><h2>Not yet connected</h2>Shopify, finances, email, calendar, social media, smart home, weather and news.</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);let token=null,history=[];
+try{token=localStorage.getItem('t')}catch(e){}
+async function api(path,method='GET',body){
+ const r=await fetch(path,{method,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:body&&JSON.stringify(body)});
+ if(r.status===401&&path!=='/api/login'){show(false)}
+ if(!r.ok){let d;try{d=(await r.json()).detail}catch(e){}throw Error(d||'Server error. Check the Render logs.')}
+ return r.json()}
+function show(on){$('app').hidden=!on;$('login').hidden=on}
+function button(li,label,fn){const b=document.createElement('button');b.textContent=label;b.onclick=async()=>{try{await fn();await load()}catch(e){alert(e.message)}};li.append(b)}
+async function load(){
+ const all=await api('/api/items');show(true);
+ for(const kind of ['approval','task','memory']){
+  const ul=$(kind);ul.textContent='';
+  for(const x of all.filter(x=>x.kind===kind&&x.status!=='done')){
+   const li=document.createElement('li'),path='/api/items/'+x.id;li.textContent=x.text;
+   if(kind==='approval'){
+    if(x.status==='open'){button(li,'Approve',()=>api(path,'PATCH',{status:'approved'}));button(li,'Reject',()=>api(path,'PATCH',{status:'rejected'}))}
+    else li.append(' ('+x.status+', not executed)')}
+   if(kind==='task')button(li,'Done',()=>api(path,'PATCH',{status:'done'}));
+   if(kind==='memory')button(li,'Edit',async()=>{const t=prompt('Edit memory',x.text);if(t)await api(path,'PATCH',{text:t})});
+   button(li,'Delete',async()=>{if(confirm('Delete this?'))await api(path,'DELETE')});
+   ul.append(li)}
+  if(!ul.children.length)ul.textContent='Nothing yet.'}}
+function speak(t){const u=new SpeechSynthesisUtterance(t),v=speechSynthesis.getVoices();
+ u.voice=v.find(x=>x.lang==='en-GB'&&/daniel|arthur|male/i.test(x.name))||v.find(x=>x.lang==='en-GB')||null;u.lang='en-GB';u.pitch=.9;speechSynthesis.cancel();speechSynthesis.speak(u)}
+function unlock(){speechSynthesis.speak(new SpeechSynthesisUtterance(''))}
+async function ask(text){
+ if(!text)return;$('orb').classList.add('busy');$('say').textContent='Working on it, Sir.';
+ history.push({role:'user',content:text});
+ try{const {reply}=await api('/api/chat','POST',{messages:history.slice(-10),now:new Date().toString()});
+  history.push({role:'assistant',content:reply});$('say').textContent=reply;speak(reply);await load()}
+ catch(e){$('say').textContent=e.message}
+ $('orb').classList.remove('busy')}
+$('go').onclick=async()=>{try{token=(await api('/api/login','POST',{password:$('pw').value})).token;try{localStorage.setItem('t',token)}catch(e){}$('pw').value='';await load()}catch(e){alert(e.message)}};
+$('send').onclick=()=>{unlock();ask($('cmd').value.trim());$('cmd').value=''};
+$('cmd').onkeydown=e=>{if(e.key==='Enter')$('send').click()};
+$('brief').onclick=()=>{unlock();ask('Give me a briefing on my open tasks and pending items for this time of day.')};
+$('orb').onclick=()=>{unlock();const R=window.SpeechRecognition||window.webkitSpeechRecognition;
+ const fail=()=>{$('say').textContent='Voice input is unavailable here, Sir. Tap the text box and use the keyboard microphone.'};
+ if(!R)return fail();const r=new R();r.lang='en-GB';r.onresult=e=>ask(e.results[0][0].transcript);r.onerror=fail;$('say').textContent='Listening, Sir.';r.start()};
+if(token)load().catch(()=>show(false));
+</script></body></html>
